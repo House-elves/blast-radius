@@ -1,0 +1,117 @@
+# A House Elves elf: what Elf Desk needs to install, set up and run the Blast radius elf. AGENTS.md says what each field means.
+name: blast-radius
+title: Blast radius
+version: 0.1.0
+author: "@phillip-kruger"
+description: At night, one PR at a time, reads each open PR in the repos you list and reports its blast radius - where it lands, who calls the methods it changes - and any new OSV advisories on its dependencies. You post each report as a comment on its PR, or switch on Auto-post.
+main: BlastRadius.java
+config: ~/.config/blast-radius/config
+tools: [gh, git, rgctl]
+# The one-line summary and category ask a coding agent (title and file names in, one line out, no tools).
+ai: [ask]
+
+reads:
+  - The open PRs that are ready for review in the repos you list, with their code, through gh and git as your account. Each repo is cloned once into ~/.config/blast-radius/work/ (a GitHub clone without old file contents), and each PR's commits are fetched there. The PR's code is only read, by git and rgctl, never built or run.
+  - rgctl, on this machine, indexes the PR's base (and its head when it changes a build file) to find who calls the methods it changes. For the security part, rgctl reads the advisories for the repo's dependencies from OSV (osv.dev), over the internet.
+  - When Summary is on, a PR's title and the names of the files it changes, which the coding agent reads (with no tools) to give its category and one line on what it does.
+writes:
+  - Its reports, one per open PR, and the last night's summary, in ~/.config/blast-radius/. A report goes when its PR is closed, merged or put back in draft.
+  - On GitHub, as your account, only after you click Post and confirm it in the desk's bar - the report as a comment on its PR, or an edit of the comment it posted there before.
+  - With Auto-post on (it's off until you switch it on), the same comment by itself, at night, for each PR it reads.
+
+settings:
+  - key: GITHUB_USER
+    label: GitHub account
+    help: The account it reads the PRs and posts its comments as.
+    kind: login
+    default: ${github-user}
+  - key: REPOS
+    label: Repos
+    help: Comma-separated owner/repo whose open PRs it reads.
+    kind: repos
+    default: ""
+  - key: AUTO_POST
+    label: Auto-post
+    help: Post each report on its PR by itself, at night. Off, each waits for your Post.
+    kind: bool
+    default: "false"
+  - key: MAX_PRS
+    label: PRs a night
+    help: At most this many PRs a night. Each takes one to three minutes, and rgctl uses about 4 GB of memory for a big repo.
+    kind: int
+    min: 1
+    max: 200
+    default: "15"
+  - key: HOURS
+    label: Hours a night
+    help: It stops starting new PRs after this long.
+    kind: int
+    min: 1
+    max: 12
+    default: "5"
+  - key: SUM_UP
+    label: Summary
+    help: A category and one line on what each PR does, from the coding agent.
+    kind: bool
+    default: "true"
+  - key: CORE_PATHS
+    label: Core paths
+    help: Comma-separated path starts that count as the project's core, where a change reaches everyone. The default is Quarkus's.
+    kind: text
+    default: "core/, independent-projects/bootstrap/, independent-projects/arc/, bom/, build-parent/, devtools/maven/"
+  - key: RGCTL
+    label: rgctl
+    help: The rgctl program, if it isn't on your PATH as rgctl.
+    kind: text
+    default: "rgctl"
+
+commands:
+  night:
+    label: Read PRs now
+    args: [--night]
+  one:
+    label: Read one PR again
+    args: []
+    params:
+      pr: {pattern: "[A-Za-z0-9-]+:[A-Za-z0-9._-]+:[0-9]{1,7}"}
+  dry-run:
+    label: List the PRs it would read
+    args: [--dry-run]
+
+dry-run: dry-run
+
+tab:
+  page: ui/blast-radius.js
+  card: true
+# Every night at one: rgctl is heavy, so it reads while you sleep.
+refresh:
+  command: night
+  schedule: "Mon..Sun *-*-* 01:00"
+data: [reports, state]
+
+# A report is a PR (owner/repo and number) at the commit you saw it for.
+actions:
+  post:
+    label: Post the report
+    args: [--action=post]
+    confirm: "Post the blast radius report as a comment on {repo}#{number}, as you? If it posted one there before, it edits that one."
+    params:
+      repo: {pattern: '[A-Za-z0-9-]+/[A-Za-z0-9._-]+', max: 200}
+      number: {kind: int}
+      sha: {pattern: '[0-9a-f]{40}', max: 40}
+  skip:
+    label: Skip a report
+    args: [--action=skip]
+    ask: false
+    params:
+      repo: {pattern: '[A-Za-z0-9-]+/[A-Za-z0-9._-]+', max: 200}
+      number: {kind: int}
+      sha: {pattern: '[0-9a-f]{40}', max: 40}
+  unskip:
+    label: Bring a skipped report back
+    args: [--action=unskip]
+    ask: false
+    params:
+      repo: {pattern: '[A-Za-z0-9-]+/[A-Za-z0-9._-]+', max: 200}
+      number: {kind: int}
+      sha: {pattern: '[0-9a-f]{40}', max: 40}
