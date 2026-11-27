@@ -40,7 +40,7 @@ import java.util.regex.Pattern;
  * changes and who calls them, new OSV advisories on its dependencies), as a report for its tab. Each report is posted
  * as a comment on its PR on your click, or by itself when AUTO_POST is on.
  */
-@Command(name = "blast-radius", mixinStandardHelpOptions = true, version = "0.1.0",
+@Command(name = "blast-radius", mixinStandardHelpOptions = true, version = "0.1.1",
         description = "Blast radius and security reports on your repos' PRs, for Elf Desk")
 public class BlastRadius implements Callable<Integer> {
 

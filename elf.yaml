@@ -1,7 +1,7 @@
 # A House Elves elf: what Elf Desk needs to install, set up and run the Blast radius elf. AGENTS.md says what each field means.
 name: blast-radius
 title: Blast radius
-version: 0.1.0
+version: 0.1.1
 author: "@phillip-kruger"
 description: At night, one PR at a time, reads each open PR in the repos you list and reports its blast radius - where it lands, who calls the methods it changes - and any new OSV advisories on its dependencies. You post each report as a comment on its PR, or switch on Auto-post.
 main: BlastRadius.java
@@ -29,7 +29,6 @@ settings:
     label: Repos
     help: Comma-separated owner/repo whose open PRs it reads.
     kind: repos
-    default: ""
   - key: AUTO_POST
     label: Auto-post
     help: Post each report on its PR by itself, at night. Off, each waits for your Post.
