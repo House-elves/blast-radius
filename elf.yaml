@@ -1,9 +1,9 @@
 # A House Elves elf: what Elf Desk needs to install, set up and run the Blast radius elf. AGENTS.md says what each field means.
 name: blast-radius
 title: Blast radius
-version: 0.3.0
+version: 0.4.0
 author: "@phillip-kruger"
-description: At night, one at a time, reads the open PRs in your repos and reports each one's blast radius - where it lands, who calls the methods it changes, the code that uses a library it upgrades - and new OSV advisories. You post each report as a comment on its PR, or switch on Auto-post.
+description: Reads your repos' open PRs at night and reports each one's blast radius - where it lands, who calls the methods it changes, the code that uses a library it upgrades, directly or through libraries built on it - and new OSV advisories. You post each report on its PR, or switch on Auto-post.
 main: BlastRadius.java
 config: ~/.config/blast-radius/config
 tools: [gh, git, rgctl]
@@ -13,7 +13,7 @@ ai: [ask]
 reads:
   - The open PRs that are ready for review in the repos you list, with their code, through gh and git as your account. Each repo is cloned once into ~/.config/blast-radius/work/ (a GitHub clone without old file contents), and each PR's commits are fetched there. The PR's code is only read, by git and rgctl, never built or run.
   - rgctl, on this machine, indexes the PR's base (and its head when it changes a build file) to find who calls the methods it changes. For the security part, rgctl reads the advisories for the repo's dependencies from OSV (osv.dev), over the internet.
-  - When a PR upgrades a library (a Dependabot bump, say), the jars of its old and new versions, from your local Maven repository (~/.m2) or else from Maven Central (repo1.maven.org), over the internet. Only the names of the classes in them are read, to find the code that imports the library; nothing in them is run or saved.
+  - When a PR upgrades a library (a Dependabot bump, say), the jars of its old and new versions, from your local Maven repository (~/.m2) or else from Maven Central (repo1.maven.org), over the internet. To find the libraries built on it, also the poms of the libraries the repo's Maven build names, and the jars of up to 20 of those built on it, from the same places. Only the names in them and their class files are read, as data; nothing in them is run or saved.
   - When Summary is on, a PR's title and the names of the files it changes, which the coding agent reads (with no tools) to give its category and one line on what it does.
   - When Enhance with AI is on (it's off until you switch it on), after rgctl, what the elf found about a PR (rgctl's callers and advisories included), the lines in the repo that call the methods it changes, and its changes to its main code and build files (up to about 60 KB of diff, no tests or docs), which the coding agent reads (with no tools) to set the tier and add notes and what to check. The agent's provider sees that code.
 writes:

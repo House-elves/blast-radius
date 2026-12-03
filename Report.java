@@ -81,7 +81,9 @@ final class Report {
                 that name its class and call a method of its name) and "callingLines" (file:line: code, at the base,
                 that call a method of that name). "newAdvisories" are OSV advisories its dependency change adds, each
                 with "n". "dependencies" are the libraries it upgrades, each with the files that import it ("main", "modules")
-                and the classes the new version no longer has that the code imports ("goneImported", "goneIn"). In <diff> are its changes to the main code and build files (unified diff, clipped when long).
+                and the classes the new version no longer has that the code imports ("goneImported", "goneIn"),
+                the libraries the build names that are built on it ("carriers"), the files that reach it only through them
+                ("throughMain"), and what their compiled code uses that the new version no longer has ("carrierBreaks"). In <diff> are its changes to the main code and build files (unified diff, clipped when long).
 
                 Enhance the tool's findings where you see more: how risky it is to merge, which callers really reach a
                 changed method and what they rely on, whether the code uses what a new advisory is about or what an upgraded library changes, and what the
@@ -273,9 +275,56 @@ final class Report {
                     b.append(code(g)).append(gone > g.size() ? ", …" : "").append(", in ").append(paths(d.path("goneIn"), d.path("goneFiles").asInt())).append('\n');
                 }
             }
+            through(b, d);
         }
-        b.append("\n<sub>Counted from the import lines that name the library's packages (read from its jars), at the PR's head. "
-                + "Code that reaches it through another library, reflection, a script or a build plugin isn't counted.</sub>\n\n");
+        b.append("\n<sub>Counted from the import lines that name the library's packages (read from its jars), at the PR's head, and from "
+                + "the libraries the build names that are built on it (from their poms) and their class files. "
+                + "Code that reaches it through reflection, a script or a build plugin isn't counted.</sub>\n\n");
+    }
+
+    /** What reaches the upgrade through the libraries built on it, like the Mutiny bindings for Vert.x. */
+    static void through(StringBuilder b, JsonNode d) {
+        if (!d.has("carrierCount")) return;
+        int n = d.path("carrierCount").asInt();
+        String to = ident(d.path("to").asText());
+        if (n == 0) {
+            b.append("  - No library the build names is built on it.\n");
+            return;
+        }
+        List<String> names = new ArrayList<>();
+        d.path("carriers").forEach(x -> names.add(String.join(" ", x.asText().split(" ", 2)[0].replaceAll("[^A-Za-z0-9_.-]", ""),
+                x.asText().contains(" ") ? x.asText().split(" ", 2)[1].replaceAll("[^A-Za-z0-9_.+-]", "") : "")));
+        b.append("  - Built on it: ").append(n).append(n == 1 ? " library the build names" : " libraries the build names")
+                .append(" (").append(String.join(", ", names.stream().limit(6).map(x -> "`" + x.strip() + "`").toList())).append(n > 6 ? ", …" : "").append(')');
+        int direct = d.path("directCarriers").asInt();
+        if (direct < n) b.append(", ").append(direct).append(" of them directly");
+        b.append(".\n");
+        if (d.has("throughMainFiles")) {
+            int main = d.path("throughMainFiles").asInt(), test = d.path("throughTestFiles").asInt(), mods = d.path("throughModuleCount").asInt();
+            b.append("  - Reached only through them: ").append(main).append(main == 1 ? " main file" : " main files").append(" and ").append(test)
+                    .append(test == 1 ? " test file" : " test files").append(" import one of them but not the library itself");
+            if (mods > 0) b.append(", in ").append(mods).append(mods == 1 ? " module" : " modules");
+            b.append(main > 0 ? ": " + paths(d.path("throughMain"), main) : "").append(".\n");
+        }
+        if (d.hasNonNull("carriersUnchecked")) {
+            b.append("  - ").append(d.path("carriersUnchecked").asText()).append('\n');
+            return;
+        }
+        int checked = d.path("carriersChecked").asInt();
+        if (checked == 0) return;
+        if (d.path("carriersBreaking").asInt() == 0) {
+            b.append("  - The compiled code of ").append(checked).append(checked == 1 ? " library" : " libraries")
+                    .append(" built directly on it uses nothing ").append(to).append(" drops.\n");
+            return;
+        }
+        for (JsonNode x : d.path("carrierBreaks")) {
+            int count = x.path("count").asInt();
+            List<String> uses = new ArrayList<>();
+            x.path("uses").forEach(u -> uses.add("`" + u.asText().replaceAll("[^A-Za-z0-9_$.#<>(), \\[\\]-]", "") + "`"));
+            b.append("  - ⚠️ `").append(x.path("library").asText().replaceAll("[^A-Za-z0-9_. +-]", "")).append('`').append(" uses ").append(count)
+                    .append(count == 1 ? " class or method " : " classes or methods ").append(to).append(" no longer has, so it fails at run time unless it's upgraded too: ")
+                    .append(String.join(", ", uses.stream().limit(4).toList())).append(count > 4 ? ", …" : "").append('\n');
+        }
     }
 
     static String advisory(JsonNode v) {

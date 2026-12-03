@@ -3,6 +3,15 @@
 What changed for you in each version of Blast radius, newest first. The desk shows the parts that are new when it
 offers you an update.
 
+## 0.4.0
+
+- New: a library upgrade's blast radius now goes through the libraries built on it. For a Vert.x bump in Quarkus,
+  say, it finds the Mutiny bindings, Reactive Messaging and the other libraries your build names that depend on
+  Vert.x, from their poms, and counts the files that use Vert.x only through them.
+- New: it reads the compiled code of the libraries built directly on it and lists what they call that the new version
+  no longer has, like `Vertx#executeBlocking(Handler, Handler)`: those would fail at run time unless they're upgraded
+  too. Both count towards the tier.
+
 ## 0.3.0
 
 - New: a library upgrade, like a Dependabot bump, gets a blast radius of its own instead of just "no main code

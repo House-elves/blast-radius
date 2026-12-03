@@ -311,6 +311,16 @@ final class Analysis {
                 score += d.path("goneMainFiles").asInt() > 0 ? 4 : 2;
                 why.add(gone + " file" + (gone == 1 ? " imports" : "s import") + " classes " + d.path("to").asText() + " no longer has");
             }
+            // Through the libraries built on it: the code that reaches it only through them, and those that would break.
+            int through = d.path("throughMainFiles").asInt(), breaking = d.path("carriersBreaking").asInt();
+            if (through >= 10) { score += 2; why.add(through + " more main files reach " + name + " through libraries built on it"); }
+            else if (through > 0) { score += 1; why.add(through + " more main file" + (through == 1 ? " reaches " : "s reach ") + name + " through libraries built on it"); }
+            if (d.path("throughCoreFiles").asInt() > 0 && coreFiles == 0) { score += 1; why.add("the core reaches " + name + " through libraries built on it"); }
+            if (breaking > 0) {
+                score += 3;
+                why.add(breaking + (breaking == 1 ? " library" : " libraries") + " built on " + name + " use" + (breaking == 1 ? "s" : "")
+                        + " what " + d.path("to").asText() + " no longer has");
+            }
         }
         return score;
     }

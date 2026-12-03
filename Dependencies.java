@@ -65,6 +65,9 @@ final class Dependencies {
     ArrayNode run(String title, String base, List<String> buildChanged, Set<String> builds, List<String> corePaths) {
         ArrayNode out = Analysis.JSON.createArrayNode();
         List<Bump> bumps = bumps(title, base, buildChanged);
+        Set<String> bumped = new TreeSet<>();
+        for (Bump b : bumps) bumped.add(b.ga());
+        Carriers carriers = new Carriers(this);
         for (Bump b : bumps.subList(0, Math.min(MAX_ARTIFACTS, bumps.size()))) {
             Analysis.say("Looking for where " + b.ga() + " is used...");
             ObjectNode d = out.addObject().put("ga", b.ga()).put("from", b.from()).put("to", b.to())
@@ -128,6 +131,18 @@ final class Dependencies {
             d.set("goneImported", Analysis.JSON.valueToTree(gone.stream().limit(MAX_LIST).toList()));
             d.put("goneImportedCount", gone.size()).put("goneFiles", goneIn.size()).put("goneMainFiles", goneMain);
             d.set("goneIn", Analysis.JSON.valueToTree(goneIn.stream().limit(MAX_LIST).toList()));
+        }
+        // Then what reaches it through other libraries, like the Mutiny bindings for Vert.x.
+        for (int i = 0; i < out.size(); i++) {
+            ObjectNode d = (ObjectNode) out.get(i);
+            Bump b = bumps.get(i);
+            if (b.plugin() || b.group().equals("?") || !d.has("packages")) continue;
+            Set<String> skip = new TreeSet<>(bumped);
+            try {
+                carriers.run(d, b, skip, builds, corePaths);
+            } catch (RuntimeException e) {
+                System.err.println("  Couldn't follow the libraries built on " + b.ga() + ": " + Analysis.clip(String.valueOf(e), 200));
+            }
         }
         return out;
     }
@@ -232,6 +247,61 @@ final class Dependencies {
 
     // ---- what the library holds ----
 
+    String git(int minutes, String... args) throws IOException {
+        List<String> all = new ArrayList<>(List.of(args));
+        // A grep reads the PR's head, not the working tree.
+        if (all.get(0).equals("grep")) all.add(all.indexOf("--"), head);
+        return a.git(minutes, all.toArray(String[]::new));
+    }
+
+    private final Map<String, Map<String, Carriers.Cls>> jars = new LinkedHashMap<>();
+
+    /** Every class in the artifact's jar of that version, read from its class files; null when it can't be read. */
+    Map<String, Carriers.Cls> jar(String group, String artifact, String version) {
+        String key = group + ":" + artifact + ":" + version;
+        if (jars.containsKey(key)) return jars.get(key);
+        Map<String, Carriers.Cls> out = null;
+        try (InputStream in = open(group, artifact, version, ".jar", MAX_JAR, Duration.ofMinutes(3))) {
+            if (in != null) out = Carriers.classes(in);
+        } catch (IOException e) {
+            System.err.println("  Couldn't read " + key + ": " + Analysis.clip(String.valueOf(e.getMessage()), 200));
+        }
+        if (jars.size() > 30) jars.clear(); // keep only a few in memory
+        jars.put(key, out);
+        return out;
+    }
+
+    /** A file of the artifact (".pom", ".jar"), whole; null when it can't be read. */
+    static byte[] fetch(String group, String artifact, String version, String ext, long max, Duration timeout) {
+        try (InputStream in = open(group, artifact, version, ext, max, timeout)) {
+            return in == null ? null : in.readAllBytes();
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** From the local Maven repository, or else Maven Central; null when neither has it. Stops past max bytes. */
+    static InputStream open(String group, String artifact, String version, String ext, long max, Duration timeout) throws IOException {
+        if (!COORD.matcher(group).matches() || !COORD.matcher(artifact).matches() || !VERSION.matcher(version).matches()) return null;
+        String rel = group.replace('.', '/') + "/" + artifact + "/" + version + "/" + artifact + "-" + version + ext;
+        if (rel.contains("..")) return null;
+        Path local = Path.of(System.getProperty("user.home"), ".m2", "repository").resolve(rel);
+        if (Files.isRegularFile(local)) return Files.size(local) <= max ? Files.newInputStream(local) : null;
+        HttpRequest req = HttpRequest.newBuilder(URI.create("https://repo1.maven.org/maven2/" + rel)).timeout(timeout)
+                .header("User-Agent", "blast-radius-elf").GET().build();
+        try {
+            HttpResponse<InputStream> r = HTTP.send(req, HttpResponse.BodyHandlers.ofInputStream());
+            if (r.statusCode() != 200) {
+                r.body().close();
+                return null;
+            }
+            return new Capped(r.body(), max);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+    }
+
     /** The top-level class names in the artifact's jar of that version; null when it can't be read. */
     Set<String> classes(Bump b, String version) {
         if (b.group().equals("?")) return null;
@@ -249,7 +319,7 @@ final class Dependencies {
             HttpResponse<InputStream> r = HTTP.send(req, HttpResponse.BodyHandlers.ofInputStream());
             try (InputStream in = r.body()) {
                 if (r.statusCode() != 200) return null;
-                return names(new Capped(in));
+                return names(new Capped(in, MAX_JAR));
             }
         } catch (IOException e) {
             System.err.println("  Couldn't read " + b.ga() + " " + version + ": " + Analysis.clip(String.valueOf(e.getMessage()), 200));
@@ -277,22 +347,24 @@ final class Dependencies {
     /** Stops reading a jar from the web past MAX_JAR. */
     static final class Capped extends FilterInputStream {
         long read;
+        final long max;
 
-        Capped(InputStream in) {
+        Capped(InputStream in, long max) {
             super(in);
+            this.max = max;
         }
 
         @Override
         public int read() throws IOException {
             int c = super.read();
-            if (c >= 0 && ++read > MAX_JAR) throw new IOException("the jar is bigger than " + MAX_JAR / 1024 / 1024 + " MB");
+            if (c >= 0 && ++read > max) throw new IOException("the file is bigger than " + max / 1024 / 1024 + " MB");
             return c;
         }
 
         @Override
         public int read(byte[] b, int off, int len) throws IOException {
             int n = super.read(b, off, len);
-            if (n > 0 && (read += n) > MAX_JAR) throw new IOException("the jar is bigger than " + MAX_JAR / 1024 / 1024 + " MB");
+            if (n > 0 && (read += n) > max) throw new IOException("the file is bigger than " + max / 1024 / 1024 + " MB");
             return n;
         }
     }

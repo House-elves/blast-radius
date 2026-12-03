@@ -15,8 +15,14 @@ list (those ready for review) and writes a report on it:
   changes (from its Maven build files, or a title like "Bump group:artifact from 5.1.2 to 6.0.1"), whether it's a
   major upgrade, and where the repo uses each one: the main and test files and modules that import its packages, and
   the classes the new version no longer has that the code still imports. Its packages and classes are read from the
-  jars of both versions, in your local Maven repository or from Maven Central. Code that reaches the library through
-  another library, reflection or a build plugin isn't counted.
+  jars of both versions, in your local Maven repository or from Maven Central.
+- **Through the libraries built on it,** for a library like Vert.x that reaches Quarkus also through the Mutiny bindings
+  and Reactive Messaging: it merges the repo's build with the libraries' own. From the poms of the libraries the
+  Maven build names, it finds those that depend on the upgraded one, directly or through each other. It counts the files
+  that import one of them but not the library itself, and reads the class files of those built directly on it (up to
+  20) for what they call of the library that the new version no longer has: what would fail at run time unless that
+  library is upgraded too. Code that reaches the library through reflection or a build plugin isn't counted, nor
+  libraries a Gradle build names.
 - **Security:** when the PR changes a build file, rgctl's OSV scan at its base and at its head, and the advisories it
   adds or removes.
 - **A category and one line** on what it does, from a coding agent that reads only its title and file names.
@@ -26,7 +32,7 @@ list (those ready for review) and writes a report on it:
   missed or what changes for them, say whether the PR's code reaches a new advisory, and list what the counts miss and
   what a reviewer should check. rgctl's and the elf's own counts stay in the report beside it. It can be wrong.
 
-The tier, the callers, the library's users and the security part are counted, not guessed: from the diff, rgctl, the library's jars and OSV. A coding agent
+The tier, the callers, the library's users and the security part are counted, not guessed: from the diff, rgctl, the libraries' poms and jars, and OSV. A coding agent
 only writes the summary line and, with Enhance with AI on, its additions.
 
 Its tab lists the reports, the high ones and those waiting for you first. **Post comment** puts a report on its PR, as
@@ -37,8 +43,9 @@ it gets a new commit.
 - **Reads:** your repos' open PRs and their code, through gh and git as your account. Each repo is cloned once into
   `~/.config/blast-radius/work/`, and the PR's commits are fetched there; the code is only read, never built or run.
   rgctl reads the advisories for the dependencies from [OSV](https://osv.dev). When a PR upgrades a library, the
-  elf reads the names of the classes in its old and new jars, from `~/.m2` or else from
-  [Maven Central](https://repo1.maven.org/maven2/); nothing in them is run or saved. With Summary on, the coding agent reads a
+  elf reads the names of the classes in its old and new jars, the poms of the libraries the build names, and the class
+  files of up to 20 of those built on it, from `~/.m2` or else from [Maven Central](https://repo1.maven.org/maven2/);
+  nothing in them is run or saved. With Summary on, the coding agent reads a
   PR's title and file names, with no tools. With Enhance with AI on, it also reads what rgctl found, the lines that call the
   changed methods, and the PR's main code and build changes (up to about 60 KB of diff), with no tools, so the agent's
   provider sees that code.
