@@ -3,6 +3,16 @@
 What changed for you in each version of Blast radius, newest first. The desk shows the parts that are new when it
 offers you an update.
 
+## 0.3.0
+
+- New: a library upgrade, like a Dependabot bump, gets a blast radius of its own instead of just "no main code
+  changes". The report lists each library it upgrades, says when it's a major upgrade, and counts the main and test
+  files and modules that import it, and which of them import classes the new version no longer has. Those count
+  towards the tier, so a major upgrade of a library the core uses no longer shows as low.
+- To know a library's classes, it reads the names in the jars of both versions, from your local Maven repository or
+  else from Maven Central. It works for Maven builds, and for any build when the PR's title says "Bump
+  group:artifact from a to b".
+
 ## 0.2.0
 
 - New: Enhance with AI, in the elf's settings. After rgctl, a coding agent reads its findings, the code that calls

@@ -58,7 +58,7 @@ final class Report {
     static void enhance(ObjectNode facts, JsonNode pr, String diff, Map<String, List<String>> uses) {
         if (diff == null || diff.isBlank()) return; // no main code or build change: nothing for it to read
         ObjectNode found = Analysis.JSON.createObjectNode().put("title", pr.path("title").asText());
-        for (String k : List.of("tier", "why", "modules", "core", "packaging", "publicSigs", "lines", "changedMethods")) {
+        for (String k : List.of("tier", "why", "modules", "core", "packaging", "publicSigs", "lines", "changedMethods", "dependencies")) {
             if (facts.has(k)) found.set(k, facts.get(k));
         }
         ArrayNode methods = found.putArray("methods");
@@ -80,10 +80,11 @@ final class Report {
                 from a call graph that misses calls through an interface, an injected bean or a lambda, "namedIn" (files
                 that name its class and call a method of its name) and "callingLines" (file:line: code, at the base,
                 that call a method of that name). "newAdvisories" are OSV advisories its dependency change adds, each
-                with "n". In <diff> are its changes to the main code and build files (unified diff, clipped when long).
+                with "n". "dependencies" are the libraries it upgrades, each with the files that import it ("main", "modules")
+                and the classes the new version no longer has that the code imports ("goneImported", "goneIn"). In <diff> are its changes to the main code and build files (unified diff, clipped when long).
 
                 Enhance the tool's findings where you see more: how risky it is to merge, which callers really reach a
-                changed method and what they rely on, whether the code uses what a new advisory is about, and what the
+                changed method and what they rely on, whether the code uses what a new advisory is about or what an upgraded library changes, and what the
                 counts missed (changed behaviour, public API, error handling, concurrency, security, config defaults,
                 untested changes).
 
@@ -170,6 +171,8 @@ final class Report {
         b.append("- Lines changed: ").append(lines.path("main").asInt()).append(" main, ").append(lines.path("test").asInt()).append(" test, ")
                 .append(lines.path("docs").asInt()).append(" docs, ").append(lines.path("build").asInt()).append(" build\n\n");
 
+        dependencies(b, f.path("dependencies"));
+
         JsonNode ai = f.path("ai");
         if (ai.hasNonNull("tier")) {
             b.append("**Enhanced with AI:** ").append(ai.path("tier").asText()).append(". ").append(ai.path("why").asText()).append('\n');
@@ -225,6 +228,54 @@ final class Report {
         b.append("\n<sub>From commit ").append(f.path("sha").asText().substring(0, 10))
                 .append(" by the Blast radius elf (House Elves) with rgctl. An aid to reviewing, not a review.</sub>\n");
         return b.toString();
+    }
+
+    /** The libraries it upgrades, and where the code uses each: a dependency upgrade's blast radius. */
+    static void dependencies(StringBuilder b, JsonNode deps) {
+        if (deps.isEmpty()) return;
+        b.append("**Libraries it upgrades**\n\n");
+        for (JsonNode d : deps) {
+            b.append("- ").append(code(List.of(ident(d.path("ga").asText())))).append(' ').append(ident(d.path("from").asText()))
+                    .append(" → ").append(ident(d.path("to").asText()));
+            if (d.path("major").asBoolean()) b.append(", a major upgrade");
+            if (d.path("plugin").asBoolean()) b.append(" (a build plugin)");
+            int declared = d.path("declaredIn").asInt();
+            if (declared > 0) b.append(". Named in ").append(declared).append(declared == 1 ? " build file" : " build files");
+            b.append(".\n");
+            if (d.hasNonNull("unread")) {
+                b.append("  - ").append(d.path("unread").asText()).append('\n');
+                continue;
+            }
+            if (!d.has("mainFiles")) continue;
+            int main = d.path("mainFiles").asInt(), test = d.path("testFiles").asInt(), mods = d.path("moduleCount").asInt();
+            b.append("  - Imported by ").append(main).append(main == 1 ? " main file" : " main files").append(" and ").append(test)
+                    .append(test == 1 ? " test file" : " test files");
+            if (mods > 0) {
+                List<String> m = new ArrayList<>();
+                d.path("modules").forEach(x -> m.add(x.asText()));
+                b.append(", in ").append(mods).append(mods == 1 ? " module" : " modules").append(" (").append(code(m.stream().limit(6).toList()))
+                        .append(mods > 6 ? ", …" : "").append(')');
+            }
+            b.append(".\n");
+            if (main > 0) b.append("  - Main code: ").append(paths(d.path("main"), main)).append('\n');
+            if (d.hasNonNull("unreadOld")) {
+                b.append("  - ").append(d.path("unreadOld").asText()).append('\n');
+            } else if (d.has("removedClasses")) {
+                int removed = d.path("removedClasses").asInt(), gone = d.path("goneImportedCount").asInt();
+                if (removed == 0) b.append("  - ").append(ident(d.path("to").asText())).append(" has every class ").append(ident(d.path("from").asText())).append(" had.\n");
+                else if (gone == 0) b.append("  - ").append(ident(d.path("to").asText())).append(" drops ").append(removed)
+                        .append(removed == 1 ? " class" : " classes").append(", none of them imported here.\n");
+                else {
+                    b.append("  - ⚠️ ").append(ident(d.path("to").asText())).append(" drops ").append(removed).append(removed == 1 ? " class" : " classes")
+                            .append("; the code imports ").append(gone).append(" of them: ");
+                    List<String> g = new ArrayList<>();
+                    d.path("goneImported").forEach(x -> g.add(ident(x.asText())));
+                    b.append(code(g)).append(gone > g.size() ? ", …" : "").append(", in ").append(paths(d.path("goneIn"), d.path("goneFiles").asInt())).append('\n');
+                }
+            }
+        }
+        b.append("\n<sub>Counted from the import lines that name the library's packages (read from its jars), at the PR's head. "
+                + "Code that reaches it through another library, reflection, a script or a build plugin isn't counted.</sub>\n\n");
     }
 
     static String advisory(JsonNode v) {

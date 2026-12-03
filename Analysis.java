@@ -134,8 +134,13 @@ final class Analysis {
         out.put("packagingCount", pack.size());
         out.put("publicSigs", publicSigs);
         out.set("layers", JSON.valueToTree(new TreeSet<>(layers)));
-        tier(out, lines, code, modules.size(), core.size(), pack.size(), publicSigs, layers);
         if (config.aiEnhance) diff = mainDiff(base, head);
+
+        // ---- a dependency upgrade: which library versions it changes, and where the code uses each ----
+        ArrayNode deps = buildChanged.isEmpty() ? JSON.createArrayNode()
+                : new Dependencies(this, head).run(pr.path("title").asText(), base, buildChanged, builds, config.corePaths);
+        out.set("dependencies", deps);
+        tier(out, lines, code, modules.size(), core.size(), pack.size(), publicSigs, layers, deps);
 
         // ---- the methods it changes, and who calls them (rgctl, at the base) ----
         // rgctl's index is only needed for the methods and the scan: a PR of docs and tests only skips it.
@@ -231,7 +236,7 @@ final class Analysis {
         // A test's own pom (an integration test project) is test, not build.
         if (p.contains("/src/test/") || p.startsWith("integration-tests/") || p.startsWith("test-framework/") || p.contains("/test-framework/")) return "test";
         if (p.startsWith(".github/") || p.endsWith("pom.xml") || p.endsWith(".gradle") || p.endsWith(".gradle.kts")
-                || p.endsWith("package.json") || p.endsWith("package-lock.json") || p.endsWith("go.mod") || p.endsWith("Cargo.toml")) return "build";
+                || p.endsWith("libs.versions.toml") || p.endsWith("package.json") || p.endsWith("package-lock.json") || p.endsWith("go.mod") || p.endsWith("Cargo.toml")) return "build";
         return "main";
     }
 
@@ -258,13 +263,15 @@ final class Analysis {
     }
 
     /** Where a change lands counts for more than how big it is. Tuned on 45 merged Quarkus PRs. */
-    static void tier(ObjectNode out, Map<String, Integer> lines, int code, int modules, int core, int pack, int sigs, Set<String> layers) {
+    static void tier(ObjectNode out, Map<String, Integer> lines, int code, int modules, int core, int pack, int sigs, Set<String> layers,
+            JsonNode deps) {
         int score = 0;
         ArrayNode why = out.putArray("why");
         int main = lines.get("main");
         if (main == 0 || code == 0) {
-            out.put("score", 0).put("tier", "low");
             why.add(main == 0 ? "no main code changes" : "only comments and javadoc change in the main code");
+            score = dependencyScore(deps, why);
+            out.put("score", score).put("tier", score >= 8 ? "high" : score >= 3 ? "medium" : "low");
             return;
         }
         if (core > 0) { score += 3; why.add("touches the core (" + core + (core == 1 ? " file)" : " files)")); }
@@ -275,7 +282,37 @@ final class Analysis {
         if (layers.contains("runtime")) { score += 1; why.add("an extension's runtime"); }
         if (layers.contains("spi") || layers.contains("runtime-spi") || layers.contains("deployment-spi")) { score += 1; why.add("an SPI"); }
         if (lines.get("test") == 0) { score += 1; why.add("no tests change"); }
+        score += dependencyScore(deps, why);
         out.put("score", score).put("tier", score >= 8 ? "high" : score >= 3 ? "medium" : "low");
+    }
+
+    /**
+     * A library upgrade reaches as far as the code that uses the library: a major version, the main code that imports
+     * it (in the core most of all), and above all imports of classes the new version no longer has.
+     */
+    static int dependencyScore(JsonNode deps, ArrayNode why) {
+        int score = 0;
+        for (JsonNode d : deps) {
+            String ga = d.path("ga").asText();
+            String name = ga.contains(":") ? ga.substring(ga.indexOf(':') + 1) : ga;
+            if (d.path("major").asBoolean()) {
+                score += d.path("plugin").asBoolean() ? 1 : 2;
+                why.add("a major upgrade of " + (d.path("plugin").asBoolean() ? "the build plugin " : "") + name
+                        + " (" + d.path("from").asText() + " to " + d.path("to").asText() + ")");
+            }
+            if (d.path("plugin").asBoolean() || !d.has("mainFiles")) continue;
+            int mainFiles = d.path("mainFiles").asInt(), coreFiles = d.path("coreFiles").asInt(), gone = d.path("goneFiles").asInt();
+            if (mainFiles >= 10) { score += 2; why.add(mainFiles + " main files import " + name); }
+            else if (mainFiles > 0) { score += 1; why.add(mainFiles + " main file" + (mainFiles == 1 ? " imports " : "s import ") + name); }
+            else why.add("no main code imports " + name + (d.path("testFiles").asInt() > 0 ? ", only tests" : ""));
+            if (coreFiles > 0) { score += 2; why.add(name + " is used in the core"); }
+            if (d.path("moduleCount").asInt() >= 4) { score += 1; why.add(name + " is used in " + d.path("moduleCount").asInt() + " modules"); }
+            if (gone > 0) {
+                score += d.path("goneMainFiles").asInt() > 0 ? 4 : 2;
+                why.add(gone + " file" + (gone == 1 ? " imports" : "s import") + " classes " + d.path("to").asText() + " no longer has");
+            }
+        }
+        return score;
     }
 
     // ---- methods and callers ----
