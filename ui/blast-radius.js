@@ -7,7 +7,7 @@ import {
 } from '/elf-kit/1/kit.js';
 
 const FIELDS = ['repo', 'number', 'title', 'url', 'author', 'at', 'sha', 'tier', 'score', 'why', 'category', 'summary',
-    'newAdvisories', 'posted', 'skippedSha', 'failedSha', 'error'];
+    'aiTier', 'countedTier', 'newAdvisories', 'posted', 'skippedSha', 'failedSha', 'error'];
 const TIERS = { high: 0, medium: 1, low: 2 };
 const FILTERS = [
     { id: 'post', label: 'To post' },
@@ -237,6 +237,8 @@ class BlastRadiusTab extends LitElement {
                     <div class="meta">
                         ${tierChip(r)}
                         ${r.category ? html`<span class="chip">${r.category}</span>` : ''}
+                        ${r.aiTier ? html`<span class="chip" title="Enhance with AI: the coding agent read rgctl's findings and the code">${
+                            r.countedTier && r.countedTier !== r.aiTier ? `AI ${TIERS[r.aiTier] < TIERS[r.countedTier] ? 'raised' : 'lowered'} it from ${r.countedTier}` : 'Enhanced with AI'}</span>` : ''}
                         ${r.newAdvisories ? html`<span class="chip bad">${count(r.newAdvisories, 'new advisory', 'new advisories')}</span>` : ''}
                         <span>${r.repo} #${r.number}${r.author ? html` by ${r.author}` : ''}</span>
                         <span>read ${ago(r.at)}</span>

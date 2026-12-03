@@ -1,19 +1,20 @@
 # A House Elves elf: what Elf Desk needs to install, set up and run the Blast radius elf. AGENTS.md says what each field means.
 name: blast-radius
 title: Blast radius
-version: 0.1.1
+version: 0.2.0
 author: "@phillip-kruger"
 description: At night, one PR at a time, reads each open PR in the repos you list and reports its blast radius - where it lands, who calls the methods it changes - and any new OSV advisories on its dependencies. You post each report as a comment on its PR, or switch on Auto-post.
 main: BlastRadius.java
 config: ~/.config/blast-radius/config
 tools: [gh, git, rgctl]
-# The one-line summary and category ask a coding agent (title and file names in, one line out, no tools).
+# The one-line summary and category, and Enhance with AI when it's on, ask a coding agent (no tools, a few lines out).
 ai: [ask]
 
 reads:
   - The open PRs that are ready for review in the repos you list, with their code, through gh and git as your account. Each repo is cloned once into ~/.config/blast-radius/work/ (a GitHub clone without old file contents), and each PR's commits are fetched there. The PR's code is only read, by git and rgctl, never built or run.
   - rgctl, on this machine, indexes the PR's base (and its head when it changes a build file) to find who calls the methods it changes. For the security part, rgctl reads the advisories for the repo's dependencies from OSV (osv.dev), over the internet.
   - When Summary is on, a PR's title and the names of the files it changes, which the coding agent reads (with no tools) to give its category and one line on what it does.
+  - When Enhance with AI is on (it's off until you switch it on), after rgctl, what the elf found about a PR (rgctl's callers and advisories included), the lines in the repo that call the methods it changes, and its changes to its main code and build files (up to about 60 KB of diff, no tests or docs), which the coding agent reads (with no tools) to set the tier and add notes and what to check. The agent's provider sees that code.
 writes:
   - Its reports, one per open PR, and the last night's summary, in ~/.config/blast-radius/. A report goes when its PR is closed, merged or put back in draft.
   - On GitHub, as your account, only after you click Post and confirm it in the desk's bar - the report as a comment on its PR, or an edit of the comment it posted there before.
@@ -53,6 +54,11 @@ settings:
     help: A category and one line on what each PR does, from the coding agent.
     kind: bool
     default: "true"
+  - key: AI_ENHANCE
+    label: Enhance with AI
+    help: After rgctl, the coding agent reads its findings and the PR's code and adds to the report where it sees more - the tier, callers rgctl missed, whether a new advisory matters, what to check. It sends the PR's code to the agent's provider and takes a minute or two more a PR.
+    kind: bool
+    default: "false"
   - key: CORE_PATHS
     label: Core paths
     help: Comma-separated path starts that count as the project's core, where a change reaches everyone. The default is Quarkus's.

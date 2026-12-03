@@ -53,6 +53,11 @@ final class Analysis {
     private final GitHub github;
     private final String repo;
     private final Path clone;
+    /** The PR's main code and build changes, clipped, for Enhance with AI; never saved. */
+    private String diff = "";
+    /** For Enhance with AI: each changed method's fqn, and the lines at the base that call a method of its name. Never saved. */
+    private final Map<String, List<String>> uses = new LinkedHashMap<>();
+    static final int USE_FILES = 8, USE_LINES = 12, USE_LINE_MAX = 200;
 
     Analysis(Config config, GitHub github, String repo) {
         this.config = config;
@@ -130,6 +135,7 @@ final class Analysis {
         out.put("publicSigs", publicSigs);
         out.set("layers", JSON.valueToTree(new TreeSet<>(layers)));
         tier(out, lines, code, modules.size(), core.size(), pack.size(), publicSigs, layers);
+        if (config.aiEnhance) diff = mainDiff(base, head);
 
         // ---- the methods it changes, and who calls them (rgctl, at the base) ----
         // rgctl's index is only needed for the methods and the scan: a PR of docs and tests only skips it.
@@ -153,7 +159,9 @@ final class Analysis {
             if (met.isObject()) {
                 r.put("callers", met.path("direct_callers_count").asInt()).put("zone", met.path("impact_zone_size").asInt());
             }
-            r.put("namedIn", namedIn(m.path("fqn").asText(), m.path("name").asText(), m.path("file").asText()));
+            List<String> named = namedFiles(m.path("fqn").asText(), m.path("name").asText());
+            r.put("namedIn", namedIn(named, m.path("name").asText(), m.path("file").asText()));
+            if (config.aiEnhance) uses.put(m.path("fqn").asText(), useLines(named, m.path("name").asText()));
             m.remove("id");
         }
 
@@ -177,6 +185,43 @@ final class Analysis {
         dropIndex();
         out.put("seconds", (System.currentTimeMillis() - t0) / 1000);
         return out;
+    }
+
+    /** The main code and build changes the coding agent reads with Enhance with AI on; empty when it's off. */
+    String diff() {
+        return diff;
+    }
+
+    /** With Enhance with AI on, the lines that may call each changed method (see {@link #useLines}); empty when it's off. */
+    Map<String, List<String>> uses() {
+        return uses;
+    }
+
+    static final int DIFF_FILE_MAX = 8_000, DIFF_MAX = 60_000;
+
+    /** The diff of its main code and build files (no tests or docs), each file and the whole clipped to stay small. */
+    String mainDiff(String base, String head) throws IOException {
+        StringBuilder all = new StringBuilder(), one = new StringBuilder();
+        boolean keep = false;
+        for (String l : git(5, "diff", "-U3", "--no-renames", "--no-color", base, head).split("\n")) {
+            if (l.startsWith("diff --git ")) {
+                if (keep && !addFile(all, one)) return all.append("\n… (more files left out)\n").toString();
+                one.setLength(0);
+                int b = l.indexOf(" b/");
+                String k = b > 0 ? kind(l.substring(b + 3)) : "docs";
+                keep = k.equals("main") || k.equals("build");
+            }
+            if (keep) one.append(l).append('\n');
+        }
+        if (keep) addFile(all, one);
+        return all.toString();
+    }
+
+    static boolean addFile(StringBuilder all, StringBuilder one) {
+        String f = one.length() <= DIFF_FILE_MAX ? one.toString() : one.substring(0, DIFF_FILE_MAX) + "\n… (the rest of this file's changes left out)\n";
+        if (all.length() + f.length() > DIFF_MAX) return false;
+        all.append(f);
+        return true;
     }
 
     // ---- where it lands ----
@@ -268,20 +313,46 @@ final class Analysis {
      * Files that name the method's class and call a method of its name (its own file when it calls it too): what grep sees, including calls rgctl misses
      * (through an injected field of that class, say). Calls through an interface the class implements it can't see.
      */
-    int namedIn(String fqn, String name, String own) {
-        String[] parts = fqn.split("[.#:]+");
-        String cls = parts.length >= 2 ? parts[parts.length - 2] : "";
-        if (!name.matches("[A-Za-z_][A-Za-z0-9_]*") || !cls.matches("[A-Za-z_][A-Za-z0-9_$]*")) return 0;
+    int namedIn(List<String> files, String name, String own) {
+        if (files.isEmpty()) return 0;
+        int others = (int) files.stream().filter(f -> !f.equals(own)).count();
         try {
-            String out = git(2, "grep", "-l", "-F", "--all-match", "-e", name + "(", "-e", cls, "--", "*.java", "*.kt");
-            int others = (int) java.util.Arrays.stream(out.split("\n")).filter(f -> !f.isBlank() && !f.equals(own)).count();
             // Its own file counts when it calls it too: more than the declaration names it.
             Path file = clone.resolve(own);
             String src = Files.isRegularFile(file) ? Files.readString(file) : "";
             int named = src.split(Pattern.quote(name + "("), -1).length - 1;
             return others + (named > 1 ? 1 : 0);
         } catch (IOException e) {
-            return 0; // git grep answers 1 when nothing matches
+            return others;
+        }
+    }
+
+    /** The files (at the base) that name the method's class and call a method of its name, its own included. */
+    List<String> namedFiles(String fqn, String name) {
+        String[] parts = fqn.split("[.#:]+");
+        String cls = parts.length >= 2 ? parts[parts.length - 2] : "";
+        if (!name.matches("[A-Za-z_][A-Za-z0-9_]*") || !cls.matches("[A-Za-z_][A-Za-z0-9_$]*")) return List.of();
+        try {
+            String out = git(2, "grep", "-l", "-F", "--all-match", "-e", name + "(", "-e", cls, "--", "*.java", "*.kt");
+            return java.util.Arrays.stream(out.split("\n")).filter(f -> !f.isBlank()).toList();
+        } catch (IOException e) {
+            return List.of(); // git grep answers 1 when nothing matches
+        }
+    }
+
+    /**
+     * For Enhance with AI: the lines (file:line: code) in those files that call a method of its name, so the coding
+     * agent can say which really call it, including through an interface or an injected bean that rgctl misses.
+     */
+    List<String> useLines(List<String> files, String name) {
+        if (files.isEmpty()) return List.of();
+        List<String> args = new ArrayList<>(List.of("grep", "-n", "-I", "-F", "-e", name + "(", "--"));
+        args.addAll(files.stream().limit(USE_FILES).toList());
+        try {
+            return java.util.Arrays.stream(git(2, args.toArray(String[]::new)).split("\n")).filter(l -> !l.isBlank())
+                    .map(l -> clip(l.replaceAll("\\s+", " "), USE_LINE_MAX)).limit(USE_LINES).toList();
+        } catch (IOException e) {
+            return List.of();
         }
     }
 

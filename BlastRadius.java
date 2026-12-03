@@ -40,7 +40,7 @@ import java.util.regex.Pattern;
  * changes and who calls them, new OSV advisories on its dependencies), as a report for its tab. Each report is posted
  * as a comment on its PR on your click, or by itself when AUTO_POST is on.
  */
-@Command(name = "blast-radius", mixinStandardHelpOptions = true, version = "0.1.1",
+@Command(name = "blast-radius", mixinStandardHelpOptions = true, version = "0.2.0",
         description = "Blast radius and security reports on your repos' PRs, for Elf Desk")
 public class BlastRadius implements Callable<Integer> {
 
@@ -153,8 +153,10 @@ public class BlastRadius implements Callable<Integer> {
         JsonNode p = github.openPrs(repo).stream().filter(x -> x.path("number").asInt() == number).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException(repo + "#" + number + " isn't an open PR ready for review"));
         if (print) {
-            ObjectNode facts = new Analysis(config, github, repo).run(p);
+            Analysis analysis = new Analysis(config, github, repo);
+            ObjectNode facts = analysis.run(p);
             if (config.sumUp) Report.sumUp(facts, p, files(facts));
+            if (config.aiEnhance) Report.enhance(facts, p, analysis.diff(), analysis.uses());
             System.out.println(Report.markdown(facts));
             return 0;
         }
@@ -175,12 +177,16 @@ public class BlastRadius implements Callable<Integer> {
         if (old != null) for (String k : List.of("posted", "skippedSha")) if (old.has(k)) report.set(k, old.get(k));
         System.out.println("Reading " + repo + "#" + number + ": " + p.path("title").asText());
         try {
-            ObjectNode facts = new Analysis(config, github, repo).run(p);
+            Analysis analysis = new Analysis(config, github, repo);
+            ObjectNode facts = analysis.run(p);
             if (config.sumUp) Report.sumUp(facts, p, files(facts));
+            if (config.aiEnhance) Report.enhance(facts, p, analysis.diff(), analysis.uses());
             report.put("sha", facts.path("sha").asText()).set("facts", facts);
             // What the tab's list shows, at the top so it reads only these fields of each report.
-            report.put("tier", facts.path("tier").asText()).put("score", facts.path("score").asInt()).set("why", facts.path("why"));
+            // With Enhance with AI on, the list shows the tier the agent gave, when it changed it.
+            report.put("tier", Report.tier(facts)).put("score", facts.path("score").asInt()).set("why", facts.path("why"));
             if (facts.has("category")) report.put("category", facts.path("category").asText()).put("summary", facts.path("summary").asText());
+            if (facts.has("ai")) report.put("aiTier", facts.path("ai").path("tier").asText()).put("countedTier", facts.path("tier").asText());
             report.put("newAdvisories", facts.path("security").path("added").size());
             report.put("markdown", Report.markdown(facts));
         } catch (Exception e) {
@@ -197,7 +203,7 @@ public class BlastRadius implements Callable<Integer> {
             return false;
         }
         write(file, report);
-        System.out.println("  " + report.path("facts").path("tier").asText() + " (" + report.path("facts").path("seconds").asInt() + "s)");
+        System.out.println("  " + report.path("tier").asText() + " (" + report.path("facts").path("seconds").asInt() + "s)");
         if (config.autoPost) {
             try {
                 post(report, github);

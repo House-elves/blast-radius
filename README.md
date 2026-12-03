@@ -14,6 +14,14 @@ list (those ready for review) and writes a report on it:
 - **Security:** when the PR changes a build file, rgctl's OSV scan at its base and at its head, and the advisories it
   adds or removes.
 - **A category and one line** on what it does, from a coding agent that reads only its title and file names.
+- **Enhance with AI,** when you switch it on in its settings: after rgctl, a coding agent reads what the elf found,
+  the lines in the repo that call each changed method, and the PR's changes to its main code and build files. Where it
+  sees more, it adds to the report: it may raise or lower the tier (the report says from what), note callers rgctl
+  missed or what changes for them, say whether the PR's code reaches a new advisory, and list what the counts miss and
+  what a reviewer should check. rgctl's and the elf's own counts stay in the report beside it. It can be wrong.
+
+The tier, the callers and the security part are counted, not guessed: from the diff, rgctl and OSV. A coding agent
+only writes the summary line and, with Enhance with AI on, its additions.
 
 Its tab lists the reports, the high ones and those waiting for you first. **Post comment** puts a report on its PR, as
 you, after you confirm in the desk's bar; on a later commit, **Update comment** edits that same comment. Once you trust
@@ -23,7 +31,9 @@ it gets a new commit.
 - **Reads:** your repos' open PRs and their code, through gh and git as your account. Each repo is cloned once into
   `~/.config/blast-radius/work/`, and the PR's commits are fetched there; the code is only read, never built or run.
   rgctl reads the advisories for the dependencies from [OSV](https://osv.dev). With Summary on, the coding agent reads a
-  PR's title and file names, with no tools.
+  PR's title and file names, with no tools. With Enhance with AI on, it also reads what rgctl found, the lines that call the
+  changed methods, and the PR's main code and build changes (up to about 60 KB of diff), with no tools, so the agent's
+  provider sees that code.
 - **Writes:** its reports in `~/.config/blast-radius/reports/`. On GitHub, only the report comment: on your click, or by
   itself with Auto-post on.
 

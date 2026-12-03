@@ -3,6 +3,15 @@
 What changed for you in each version of Blast radius, newest first. The desk shows the parts that are new when it
 offers you an update.
 
+## 0.2.0
+
+- New: Enhance with AI, in the elf's settings. After rgctl, a coding agent reads its findings, the code that calls
+  the changed methods, and the PR's code changes, and adds to the report where it sees more: it may raise or lower
+  the tier (the report says from what), note callers rgctl missed, say whether a new advisory matters to this PR, and
+  list what the counts miss and what to check. The list shows "Enhanced with AI" or "AI raised it from medium". It's
+  off until you switch it on, because it sends the PR's code to the agent's provider and takes a minute or two more a
+  PR.
+
 ## 0.1.1
 
 - Repos is required now: the desk asks for them when you add the elf, so its first run reads PRs instead of failing with "Add the repos".

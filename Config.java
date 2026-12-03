@@ -29,6 +29,8 @@ public class Config {
     int hours;
     String rgctl;
     boolean sumUp;
+    /** Enhance with AI: the coding agent reads rgctl's findings and the code, and adds to the report where it sees more. */
+    boolean aiEnhance;
     /** Where a change reaches everyone: paths that start with one of these count as the project's core. */
     List<String> corePaths;
 
@@ -56,6 +58,7 @@ public class Config {
         c.rgctl = raw.getOrDefault("RGCTL", "rgctl");
         if (c.rgctl.isBlank()) c.rgctl = "rgctl";
         c.sumUp = Boolean.parseBoolean(raw.getOrDefault("SUM_UP", "true"));
+        c.aiEnhance = Boolean.parseBoolean(raw.getOrDefault("AI_ENHANCE", "false"));
         c.corePaths = Arrays.stream(raw.getOrDefault("CORE_PATHS",
                 "core/, independent-projects/bootstrap/, independent-projects/arc/, bom/, build-parent/, devtools/maven/")
                 .split(",")).map(String::strip).filter(s -> !s.isEmpty()).toList();
